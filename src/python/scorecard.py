@@ -14,6 +14,10 @@ import matplotlib.pyplot as plt
 import matplotlib.patheffects as patheffects
 from matplotlib.lines import Line2D
 
+SIGNIFICANT_REFERENCE_BETTER = "#ff1a1a"  # red
+SIGNIFICANT_COMPARISON_BETTER = "#1a5cff"  # blue
+NOT_SIGNIFICANT_EDGE = "#777777"
+
 
 def _write_scorecard_outputs(rows: list[dict], outdir: str, stem: str) -> Path:
     """Write the rows used by the plot as a CSV alongside the PNG."""
@@ -83,12 +87,18 @@ def plot_precomputed_scorecard(
         x = x_index[int(row["lead_hour"])]
         y = y_index[row["variable"]]
         significant = bool(row["significant"])
+        difference = float(row["rmse_difference"])
+        # Significant edges: red if the reference has lower RMSE, blue if the comparison does.
+        if significant:
+            edge_color = SIGNIFICANT_REFERENCE_BETTER if difference < 0 else SIGNIFICANT_COMPARISON_BETTER
+        else:
+            edge_color = NOT_SIGNIFICANT_EDGE
         points = ax.scatter(
             [x], [y], marker="s", s=130 if significant else 90,
-            c=[100.0 * float(row["rmse_difference"])],
+            c=[100.0 * difference],
             cmap=cmap, norm=norm, alpha=1.0 if significant else 0.5,
-            edgecolors="#222222" if significant else "#777777",
-            linewidths=1.15 if significant else 0.45,
+            edgecolors=edge_color,
+            linewidths=1.8 if significant else 0.45,
         )
         if significant:
             points.set_path_effects([
@@ -119,13 +129,16 @@ def plot_precomputed_scorecard(
     ax.legend(
         handles=[
             Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
-                   markeredgecolor="#222222", markeredgewidth=1.2,
-                   label=f"Significant at {confidence_percent:g}%"),
+                   markeredgecolor=SIGNIFICANT_REFERENCE_BETTER, markeredgewidth=1.2,
+                   label=f"Significant at {confidence_percent:g}%: reference lower"),
             Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
-                   markeredgecolor="#777777", markeredgewidth=0.6,
+                   markeredgecolor=SIGNIFICANT_COMPARISON_BETTER, markeredgewidth=1.2,
+                   label=f"Significant at {confidence_percent:g}%: comparison lower"),
+            Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
+                   markeredgecolor=NOT_SIGNIFICANT_EDGE, markeredgewidth=0.6,
                    label="Not significant"),
         ],
-        loc="upper center", bbox_to_anchor=(0.5, legend_y), ncol=2, frameon=False,
+        loc="upper center", bbox_to_anchor=(0.5, legend_y), ncol=3, frameon=False,
         fontsize=8, handletextpad=0.5, columnspacing=1.2,
     )
     fig.text(
