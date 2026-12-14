@@ -81,9 +81,11 @@ def read_export(path: Path) -> tuple[dict[str, str], list[dict], list[str]]:
             })
     schema_version = metadata.get("schema_version")
     if schema_version is None:
-        raise ValueError(f"{path}: missing required schema_version=1 metadata")
-    if schema_version != "1":
+        raise ValueError(f"{path}: missing required schema_version metadata")
+    if schema_version not in {"1", "2"}:
         raise ValueError(f"{path}: unsupported schema_version={schema_version}")
+    if schema_version == "1" and any("seeps_difference" in row for row in rows):
+        raise ValueError(f"{path}: SEEPS rows require schema_version=2")
     return metadata, rows, order
 
 

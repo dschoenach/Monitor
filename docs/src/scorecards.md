@@ -68,8 +68,9 @@ significant values when available, and values outside the scale saturate at
 its endpoints. The footer counts positive and negative squares among
 significant values and among all values; exact zeros are excluded.
 
-The renderer accepts only versioned scorecard exports with
-`schema_version=1`, as written by Monitor's joint-significance exporter.
+Monitor's joint-significance exporter writes schema version 1 for RMSE
+exports and version 2 for surface exports with SEEPS enabled. The renderer
+reads both versions.
 
 ## Surface precipitation SEEPS
 

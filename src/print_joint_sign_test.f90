@@ -292,7 +292,7 @@ SUBROUTINE write_scorecard_rows(comparison,jpar)
  ENDIF
 
  IF (.NOT. score_exists) THEN
-    WRITE(scoreunit,'(A)') '#schema_version=1'
+    WRITE(scoreunit,'(A,A)') '#schema_version=',MERGE('2','1',ALLOCATED(seeps_index))
     WRITE(scoreunit,'(A,A)') '#domain=',TRIM(domain)
     WRITE(scoreunit,'(A,I0)') '#reference_index=',control_exp_nr
     WRITE(scoreunit,'(A,A)') '#reference_id=',TRIM(fexpname(control_exp_nr))
