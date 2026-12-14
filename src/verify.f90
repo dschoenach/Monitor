@@ -57,7 +57,7 @@ SUBROUTINE verify
 
  INTEGER, ALLOCATABLE :: periods(:)
 
- REAL              :: diff,diff_prep
+ REAL              :: diff,diff_prep,forecast(nexp)
  REAL, ALLOCATABLE :: tmpdiff(:)
 
  LOGICAL :: all_exp_verified = .TRUE.
@@ -665,6 +665,7 @@ SUBROUTINE verify
                 !
 
                 tmpdiff(o) = diff
+                forecast(o) = diff_prep
 
              ENDDO EXP_LOOP
 
@@ -743,7 +744,9 @@ SUBROUTINE verify
                    ! Accumulate significance statistics
                    !
 
-                   CALL add_sign_stat(hir(i)%o(j)%date,hir(i)%o(j)%time,nu,k,nexp,tmpdiff)
+                   CALL add_sign_stat(hir(i)%o(j)%date,hir(i)%o(j)%time,nu,k,nexp,tmpdiff, &
+                                      obs(i)%stnr,obs(i)%o(jj)%date,obs(i)%o(jj)%time, &
+                                      obs(i)%o(jj)%val(k),forecast)
 
                 ENDIF
 

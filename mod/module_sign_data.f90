@@ -9,6 +9,7 @@ MODULE sign_data
  !
 
  USE types
+ USE seeps_climatology, ONLY : read_seeps_climatology, clear_seeps_climatology, get_seeps
 
  IMPLICIT NONE
 
@@ -20,6 +21,7 @@ MODULE sign_data
  TYPE (sign_type), ALLOCATABLE :: sign_stat(:),all_sign_stat(:)
 
  LOGICAL :: lall_sign_stat
+ INTEGER, ALLOCATABLE :: seeps_index(:)
 
  CONTAINS
 
@@ -33,7 +35,7 @@ MODULE sign_data
                    nini_hours,ini_hours,      &
                    sdate,stime,edate,etime,   &
                    fcint,lallstat,            &
-                   sign_time_diff
+                   sign_time_diff,ltemp,lsign_test_joint,varprop
 
   USE functions, ONLY : get_maxtim
 
@@ -41,7 +43,8 @@ MODULE sign_data
 
   INTEGER :: i,j,n,ii,                   &
              cdate,ctime,wdate,wtime,    &
-             sign_time
+             sign_time,path_length,status,nseeps
+  CHARACTER(LEN=:), ALLOCATABLE :: path
 
   !
   ! Allocate array for significance statistics
@@ -135,6 +138,35 @@ MODULE sign_data
   sign_stat_max  = i
   sign_stat_last = 1
 
+  IF (.NOT. ltemp .AND. lsign_test_joint .AND. lall_sign_stat) THEN
+     CALL GET_ENVIRONMENT_VARIABLE('SCORECARD_STAGE',LENGTH=path_length,STATUS=status)
+     IF (status == 0 .AND. path_length > 0) THEN
+        CALL GET_ENVIRONMENT_VARIABLE('SCORECARD_SEEPS_CLIMATOLOGY',LENGTH=path_length,STATUS=status)
+        IF (status == 0 .AND. path_length > 0) THEN
+           nseeps = 0
+           ALLOCATE(seeps_index(nparver),SOURCE=0)
+           DO j=1,nparver
+              SELECT CASE(varprop(j)%id)
+              CASE('PE1','PE3','PE6','PE','PE12','PD','PE24')
+                 nseeps = nseeps + 1
+                 seeps_index(j) = nseeps
+              END SELECT
+           ENDDO
+           IF (nseeps > 0) THEN
+              ALLOCATE(CHARACTER(LEN=path_length) :: path)
+              CALL GET_ENVIRONMENT_VARIABLE('SCORECARD_SEEPS_CLIMATOLOGY',VALUE=path)
+              CALL read_seeps_climatology(path)
+              DO j=1,sign_stat_max
+                 ALLOCATE(sign_stat(j)%seeps_n(nuse_fclen,nseeps),SOURCE=0)
+                 ALLOCATE(all_sign_stat(j)%seeps_n(nuse_fclen,nseeps),SOURCE=0)
+                 ALLOCATE(sign_stat(j)%seeps_sum(nexp,nuse_fclen,nseeps),SOURCE=0.)
+                 ALLOCATE(all_sign_stat(j)%seeps_sum(nexp,nuse_fclen,nseeps),SOURCE=0.)
+              ENDDO
+           ENDIF
+        ENDIF
+     ENDIF
+  ENDIF
+
   RETURN
 
  END SUBROUTINE allocate_sign_data
@@ -145,21 +177,22 @@ MODULE sign_data
  ! --------------------------------------------------------
  !
 
- SUBROUTINE add_sign_stat(date,time,              &
-                          ill,ipar,nexp,mdiff)
+ SUBROUTINE add_sign_stat(date,time,ill,ipar,nexp,mdiff, &
+                          station,valid_date,valid_hour,observed,forecast)
 
   ! 
   ! Add significance statistics
   ! 
 
+  USE data, ONLY : varprop
   IMPLICIT NONE
 
-  INTEGER, INTENT(IN) :: date,time,               &
-                         ill,ipar,nexp
+  INTEGER, INTENT(IN) :: date,time,ill,ipar,nexp,station,valid_date,valid_hour
 
-  REAL,    INTENT(IN) :: mdiff(nexp)
+  REAL, INTENT(IN) :: mdiff(nexp),observed,forecast(nexp)
 
-  INTEGER :: i,ii
+  INTEGER :: i,ii,slot
+  REAL :: scores(nexp)
 
   !--------------------------------------------------------
 
@@ -187,6 +220,17 @@ MODULE sign_data
      sign_stat(ii)%n(:,ill,ipar) = &
      sign_stat(ii)%n(:,ill,ipar) + 1
 
+     IF (ALLOCATED(seeps_index)) THEN
+        slot = seeps_index(ipar)
+        IF (slot > 0) THEN
+           IF (get_seeps(MOD(valid_date/100,100),station,varprop(ipar)%acc,valid_hour, &
+                         observed,forecast,scores)) THEN
+              sign_stat(ii)%seeps_sum(:,ill,slot) = sign_stat(ii)%seeps_sum(:,ill,slot) + scores
+              sign_stat(ii)%seeps_n(ill,slot) = sign_stat(ii)%seeps_n(ill,slot) + 1
+           ENDIF
+        ENDIF
+     ENDIF
+
   sign_stat_last = ii
   ENDIF
 
@@ -207,6 +251,10 @@ MODULE sign_data
   DO i=1,sign_stat_max
      sign_stat(i)%r(:,:,:) = 0.
      sign_stat(i)%n(:,:,:) = 0
+     IF (ALLOCATED(sign_stat(i)%seeps_n)) THEN
+        sign_stat(i)%seeps_n = 0
+        sign_stat(i)%seeps_sum = 0.
+     ENDIF
   ENDDO
   
   sign_stat_last = 1
@@ -230,6 +278,10 @@ MODULE sign_data
   DO i=1,sign_stat_max
      all_sign_stat(i)%r(:,:,:) = all_sign_stat(i)%r(:,:,:) + sign_stat(i)%r(:,:,:)
      all_sign_stat(i)%n(:,:,:) = all_sign_stat(i)%n(:,:,:) + sign_stat(i)%n(:,:,:)
+     IF (ALLOCATED(sign_stat(i)%seeps_n)) THEN
+        all_sign_stat(i)%seeps_n = all_sign_stat(i)%seeps_n + sign_stat(i)%seeps_n
+        all_sign_stat(i)%seeps_sum = all_sign_stat(i)%seeps_sum + sign_stat(i)%seeps_sum
+     ENDIF
   ENDDO
   
   RETURN
@@ -265,6 +317,8 @@ MODULE sign_data
     sign_stat_last = 1
 
     lall_sign_stat = .FALSE.
+    IF (ALLOCATED(seeps_index)) DEALLOCATE(seeps_index)
+    CALL clear_seeps_climatology
 
 
  END SUBROUTINE clear_sign_data

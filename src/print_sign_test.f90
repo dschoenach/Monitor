@@ -86,7 +86,7 @@ SUBROUTINE print_sign_test(lunout,nexp,nparver,         &
 
       CALL  scorediffs(control_exp_nr,i,nuse_fclen,j,     &
                        istart,iend,                       &
-                       .TRUE.,.FALSE.,confint,sdiff,ncases)
+                       .TRUE.,.FALSE.,.FALSE.,confint,sdiff,ncases)
 
       ! Set output filename
 

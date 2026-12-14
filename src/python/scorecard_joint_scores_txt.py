@@ -15,6 +15,7 @@ ROW_RE = re.compile(
 )
 LEVEL_RE = re.compile(r"\s+(\d+(?:\.\d+)?)hPa$", re.IGNORECASE)
 DATE_RANGE_RE = re.compile(r"^(\d{8})-(\d{8})$")
+SEEPS_LABEL_RE = re.compile(r"^SEEPS (1|3|6|12|24)h$")
 
 
 def read_export(path: Path) -> tuple[dict[str, str], list[dict], list[str]]:
@@ -48,10 +49,11 @@ def read_export(path: Path) -> tuple[dict[str, str], list[dict], list[str]]:
             difference = float(match.group(4).replace("D", "E").replace("d", "e"))
             ci_width = float(match.group(5).replace("D", "E").replace("d", "e"))
             cases = int(match.group(6))
+            metric = "seeps_difference" if SEEPS_LABEL_RE.fullmatch(variable) else "rmse_difference"
             if lead_index < 1 or lead_hour < 0 or cases < 0:
                 raise ValueError(f"{path}:{line_no}: invalid index, lead hour, or paired-case count")
             if not math.isfinite(difference) or not math.isfinite(ci_width) or ci_width < 0:
-                raise ValueError(f"{path}:{line_no}: RMSE difference and CI must be finite; CI nonnegative")
+                raise ValueError(f"{path}:{line_no}: score difference and CI must be finite and CI nonnegative")
             if cases < 2:
                 continue
             exact = (variable, lead_index, lead_hour, difference, ci_width, cases)
@@ -72,7 +74,7 @@ def read_export(path: Path) -> tuple[dict[str, str], list[dict], list[str]]:
                 "variable": variable,
                 "lead_index": lead_index,
                 "lead_hour": lead_hour,
-                "rmse_difference": difference,
+                metric: difference,
                 "ci_half_width": ci_width,
                 "paired_cases": cases,
                 "significant": abs(difference) > ci_width,
@@ -125,6 +127,8 @@ def select_domain(
             base_order[label[:LEVEL_RE.search(label).start()].strip()],
             float(LEVEL_RE.search(label).group(1)),
         ))
+    else:
+        order.sort(key=lambda label: int(match[1]) if (match := SEEPS_LABEL_RE.fullmatch(label)) else 0)
     return selected, order
 
 

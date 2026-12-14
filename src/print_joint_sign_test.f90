@@ -6,7 +6,7 @@ SUBROUTINE print_joint_sign_test(lunout,nexp,nparver,domain, &
  USE types, ONLY : statistics
  USE functions
  USE constants, ONLY : seasonal_name1,seasonal_name2
- USE sign_data, ONLY : all_sign_stat,sign_stat_max
+ USE sign_data, ONLY : all_sign_stat,sign_stat_max,seeps_index
  USE data, ONLY : varprop,expname,station_name,                 &
                   csi,use_fclen,lfcver,                         &
                   maxfclenval,len_lab,output_mode,              &
@@ -34,6 +34,8 @@ SUBROUTINE print_joint_sign_test(lunout,nexp,nparver,domain, &
  INTEGER :: score_env_status,score_env_length
 
  REAL, ALLOCATABLE :: sdiff(:,:)
+ REAL :: seeps_diff(nuse_fclen,2)
+ INTEGER :: seeps_cases(nuse_fclen)
  REAL minnum,maxnum,ticnum,maxnum_t,offset(nexp)
 
  CHARACTER(LEN=100) :: wtext=' ',wtext1=' '
@@ -107,7 +109,7 @@ SUBROUTINE print_joint_sign_test(lunout,nexp,nparver,domain, &
       IF ( i /= control_exp_nr ) &
       CALL  scorediffs(control_exp_nr,i,nuse_fclen,j,     &
                        istart,iend,                       &
-                       .TRUE.,.FALSE.,confint,sdiff,ncases)
+                       .TRUE.,.FALSE.,.FALSE.,confint,sdiff,ncases)
 
       IF ( i /= control_exp_nr .AND. scorecard_export ) THEN
          CALL write_scorecard_rows(i,j)
@@ -245,10 +247,14 @@ SUBROUTINE write_scorecard_rows(comparison,jpar)
 
  INTEGER, INTENT(IN) :: comparison,jpar
  INTEGER :: kk,lev,label_length,suffix_length
+ LOGICAL :: export_seeps
  CHARACTER(LEN=30) :: period_text,station_text,ref_text,cmp_text
  CHARACTER(LEN=100) :: raw_label
  CHARACTER(LEN=20) :: level_suffix
  CHARACTER(LEN=40) :: dates_text
+
+ export_seeps = .FALSE.
+ IF (domain == 'SURF' .AND. ALLOCATED(seeps_index)) export_seeps = seeps_index(jpar) > 0
 
  safe_tag = safe_component(TRIM(tag))
  IF (TRIM(tag) == '#') safe_tag='ALL'
@@ -321,8 +327,13 @@ SUBROUTINE write_scorecard_rows(comparison,jpar)
        WRITE(dates_text,'(I0,A1,I0)') yymm,'-',yymm2
     ENDIF
     WRITE(scoreunit,'(A,A)') '#period_text=',TRIM(ADJUSTL(dates_text))
-    WRITE(scoreunit,'(A)') '#difference=reference RMSE - comparison RMSE after Monitor normalization'
-    WRITE(scoreunit,'(A)') '#columns=variable lead_index lead_hour rmse_difference ci_half_width paired_cases'
+    IF (ALLOCATED(seeps_index)) THEN
+       WRITE(scoreunit,'(A)') '#difference=reference - comparison normalized by their mean (RMSE or SEEPS)'
+       WRITE(scoreunit,'(A)') '#columns=variable lead_index lead_hour normalized_difference ci_half_width paired_cases'
+    ELSE
+       WRITE(scoreunit,'(A)') '#difference=reference RMSE - comparison RMSE after Monitor normalization'
+       WRITE(scoreunit,'(A)') '#columns=variable lead_index lead_hour rmse_difference ci_half_width paired_cases'
+    ENDIF
  ENDIF
 
  raw_label=TRIM(varprop(jpar)%text)
@@ -347,6 +358,17 @@ SUBROUTINE write_scorecard_rows(comparison,jpar)
     WRITE(scoreunit,'(A,1X,I0,1X,I0,1X,ES24.16E3,1X,ES24.16E3,1X,I0)') &
        TRIM(label),kk,lead_hour,sdiff(kk,1),sdiff(kk,2),ncases(kk)
  ENDDO
+ IF (export_seeps) THEN
+    CALL scorediffs(control_exp_nr,comparison,nuse_fclen,jpar,istart,iend, &
+                    .TRUE.,.FALSE.,.TRUE.,confint,seeps_diff,seeps_cases)
+    WRITE(label,'(A,I0,A)') 'SEEPS ',varprop(jpar)%acc,'h'
+    DO kk=1,nuse_fclen
+       IF (seeps_cases(kk) < 2) CYCLE
+       lead_hour=use_fclen(kk)
+       WRITE(scoreunit,'(A,1X,I0,1X,I0,1X,ES24.16E3,1X,ES24.16E3,1X,I0)') &
+          TRIM(label),kk,lead_hour,seeps_diff(kk,1),seeps_diff(kk,2),seeps_cases(kk)
+    ENDDO
+ ENDIF
  CLOSE(scoreunit,IOSTAT=scoreios)
  IF (scoreios /= 0) THEN
     WRITE(6,*)'Could not close scorecard export: ',TRIM(scorefile)

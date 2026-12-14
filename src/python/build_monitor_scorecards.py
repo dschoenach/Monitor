@@ -60,6 +60,7 @@ def _write_input_js(
     domains: list[str],
     comparisons: list[tuple[int, str]],
     periods: list[int],
+    has_seeps: bool,
 ) -> None:
     parameter_values = [f"scorecard_{DOMAINS[domain][0]}" for domain in domains]
     parameter_labels = [DOMAINS[domain][1] for domain in domains]
@@ -92,6 +93,7 @@ def _write_input_js(
             "spec_name = [0,1];",
             "loc = ['l','l'];",
         ])
+    seeps_help = " Surface precipitation SEEPS rows use the same comparison and colour scale." if has_seeps else ""
     lines.extend([
         "msep[0] = '_';",
         "msep[1] = '_';",
@@ -101,8 +103,9 @@ def _write_input_js(
         "help = 'The first experiment is the reference and is compared with each remaining EXP. "
         "Values show reference-minus-comparison normalized RMSE in percent; positive means the comparison has lower RMSE. "
         "Significant values set the colour scale; larger values saturate at its endpoints. "
-        "A black outline marks significance at the configured confidence level. "
-        "Footer counts show positive and negative squares, for significant squares and for all squares.';",
+        "Red and blue outlines mark significance at the configured confidence level. "
+        "Footer counts show positive and negative squares, for significant squares and for all squares."
+        f"{seeps_help}';",
         "hide_help = false;",
         "do_send = true;",
         "do_show_remember = true;",
@@ -166,6 +169,7 @@ def build(args: argparse.Namespace) -> int:
         raise FileExistsError(f"fresh scorecard staging directory already exists: {entry_dir}")
     data_dir = entry_dir / "data"
     data_dir.mkdir(parents=True)
+    has_seeps = False
 
     for domain in enabled_domains:
         domain_name = DOMAINS[domain][0]
@@ -177,6 +181,7 @@ def build(args: argparse.Namespace) -> int:
                         f"missing {domain} export for comparison {pair_key}, period {period}"
                     )
                 export, metadata, rows = loaded_export
+                has_seeps |= domain == "SURF" and any("seeps_difference" in row for row in rows)
                 period_suffix = f"_period{period}" if (len(periods) > 1 or args.period_type > 1) else ""
                 stem = f"scorecard_{domain_name}_ref{reference_index}_exp{index}{period_suffix}"
                 shutil.copy2(export, data_dir / export.name)
@@ -191,7 +196,7 @@ def build(args: argparse.Namespace) -> int:
         if len(periods) == 1 and args.period_type > 1:
             pair_key = f"{pair_key}_period{periods[0]}"
         comparison_menu.append((pair_key, label))
-    _write_input_js(entry_dir, enabled_domains, comparison_menu, periods)
+    _write_input_js(entry_dir, enabled_domains, comparison_menu, periods, has_seeps)
     expected_images = len(enabled_domains) * len(pairs) * len(periods)
     actual_images = list(entry_dir.glob("scorecard_*.png"))
     if len(actual_images) != expected_images:

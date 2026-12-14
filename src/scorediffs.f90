@@ -1,6 +1,6 @@
 SUBROUTINE scorediffs(exp1,exp2,nfclen,par,     &
                       istart,iend,              &
-                      lnorm,lztrans,confide,    &
+                      lnorm,lztrans,lseeps,confide, &
                       diff,ncases)
 
  USE data, ONLY: use_fclen
@@ -12,7 +12,7 @@ SUBROUTINE scorediffs(exp1,exp2,nfclen,par,     &
  INTEGER, INTENT(IN) :: exp1,exp2
  INTEGER, INTENT(IN) :: nfclen,par
  INTEGER, INTENT(IN) :: istart,iend
- LOGICAL, INTENT(IN) :: lnorm,lztrans
+ LOGICAL, INTENT(IN) :: lnorm,lztrans,lseeps
  REAL,    INTENT(IN) :: confide
 
  ! Output
@@ -21,7 +21,7 @@ SUBROUTINE scorediffs(exp1,exp2,nfclen,par,     &
  INTEGER, INTENT(INOUT) :: ncases(nfclen)
 
  ! Local
- INTEGER :: i,j,l
+ INTEGER :: i,j,l,n,slot
 
  REAL :: x(sign_stat_max),y(sign_stat_max),d(sign_stat_max,nfclen)
 
@@ -36,16 +36,24 @@ SUBROUTINE scorediffs(exp1,exp2,nfclen,par,     &
 
   ncases(:) = 0
   diff(:,:) = 0
+  IF (lseeps) slot = seeps_index(par)
   DO j=1,nfclen
 
      l = 0
      DO i=istart,iend
-       IF ( all_sign_stat(i)%n(1,j,par) == 0 ) CYCLE 
-       l = l + 1
-       x(l) = SQRT( all_sign_stat(i)%r(exp1,j,par) /  &
-                      all_sign_stat(i)%n(1,j,par) )
-       y(l) = SQRT( all_sign_stat(i)%r(exp2,j,par) /  &
-                      all_sign_stat(i)%n(1,j,par) )
+       IF (lseeps) THEN
+          n = all_sign_stat(i)%seeps_n(j,slot)
+          IF (n == 0) CYCLE
+          l = l + 1
+          x(l) = all_sign_stat(i)%seeps_sum(exp1,j,slot)/n
+          y(l) = all_sign_stat(i)%seeps_sum(exp2,j,slot)/n
+       ELSE
+          n = all_sign_stat(i)%n(1,j,par)
+          IF (n == 0) CYCLE
+          l = l + 1
+          x(l) = SQRT(all_sign_stat(i)%r(exp1,j,par)/n)
+          y(l) = SQRT(all_sign_stat(i)%r(exp2,j,par)/n)
+       ENDIF
      ENDDO 
 
      ncases(j) = l
@@ -66,7 +74,7 @@ SUBROUTINE scorediffs(exp1,exp2,nfclen,par,     &
 
 !--- calculate differences
 
-     d(:,j) = x(:)-y(:)
+     d(1:l,j) = x(1:l)-y(1:l)
 
 !--- mean scores and mean difference
 
@@ -82,6 +90,7 @@ SUBROUTINE scorediffs(exp1,exp2,nfclen,par,     &
 !--- normalize
 
      if (lnorm) then
+        if (lseeps .and. avs == 0.) cycle
         d(1:l,j)  = d(1:l,j)/avs
         avd = avd/avs
      endif

@@ -28,11 +28,16 @@ def _write_scorecard_outputs(rows: list[dict], outdir: str, stem: str) -> Path:
     target = output / f"{stem}.csv"
     temporary = output / f".{stem}.csv.tmp"
     with temporary.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        fields = dict.fromkeys(key for row in rows for key in row)
+        writer = csv.DictWriter(stream, fieldnames=list(fields))
         writer.writeheader()
         writer.writerows(rows)
     os.replace(temporary, target)
     return target
+
+
+def _difference(row: dict) -> float:
+    return float(row["seeps_difference"] if "seeps_difference" in row else row["rmse_difference"])
 
 
 def plot_precomputed_scorecard(
@@ -45,7 +50,7 @@ def plot_precomputed_scorecard(
     comparison_label: str,
     confidence_percent: float,
 ) -> Path:
-    """Plot signed normalized RMSE differences by variable and lead hour."""
+    """Plot signed normalized score differences by variable and lead hour."""
     output = Path(outdir)
     output.mkdir(parents=True, exist_ok=True)
     target = output / f"{stem}.png"
@@ -57,10 +62,10 @@ def plot_precomputed_scorecard(
         raise ValueError("No selected scorecard rows to render")
 
     significant_values = [
-        100.0 * abs(float(row["rmse_difference"]))
+        100.0 * abs(_difference(row))
         for row in rows if bool(row["significant"])
     ]
-    all_values = [100.0 * abs(float(row["rmse_difference"])) for row in rows]
+    all_values = [100.0 * abs(_difference(row)) for row in rows]
     # Non-significant values do not set the scale. Values outside the
     # significant range saturate at the corresponding end of the colormap.
     limit = max(significant_values or all_values, default=0.0)
@@ -74,27 +79,30 @@ def plot_precomputed_scorecard(
     x_index = {hour: index for index, hour in enumerate(hours)}
     y_index = {name: index for index, name in enumerate(variables)}
     significant_positive = sum(
-        bool(row["significant"]) and float(row["rmse_difference"]) > 0 for row in rows
+        bool(row["significant"]) and _difference(row) > 0 for row in rows
     )
     significant_negative = sum(
-        bool(row["significant"]) and float(row["rmse_difference"]) < 0 for row in rows
+        bool(row["significant"]) and _difference(row) < 0 for row in rows
     )
-    positive = sum(float(row["rmse_difference"]) > 0 for row in rows)
-    negative = sum(float(row["rmse_difference"]) < 0 for row in rows)
+    positive = sum(_difference(row) > 0 for row in rows)
+    negative = sum(_difference(row) < 0 for row in rows)
 
+    has_seeps = any("seeps_difference" in row for row in rows)
+    metric = "score" if has_seeps else "RMSE"
     upper_air = bool(variables) and all(name.lower().endswith("hpa") for name in variables)
     legend_y = -0.065 if upper_air else -0.095
+    if has_seeps:
+        legend_y -= 0.06
     row_height = 0.22 if upper_air else 0.21
     height = max(3.0, row_height * len(variables) + 1.5)
     width = max(4.8, 0.34 * len(hours) + 2.5)
     fig, ax = plt.subplots(figsize=(width, height))
-    fig.subplots_adjust(left=0.29, right=0.83, top=0.88, bottom=0.22)
+    fig.subplots_adjust(left=0.29, right=0.83, top=0.88, bottom=0.26 if has_seeps else 0.22)
     for row in rows:
         x = x_index[int(row["lead_hour"])]
         y = y_index[row["variable"]]
         significant = bool(row["significant"])
-        difference = float(row["rmse_difference"])
-        # Significant edges: red if the reference has lower RMSE, blue if the comparison does.
+        difference = _difference(row)
         if significant:
             edge_color = SIGNIFICANT_REFERENCE_BETTER if difference < 0 else SIGNIFICANT_COMPARISON_BETTER
         else:
@@ -130,6 +138,10 @@ def plot_precomputed_scorecard(
     ax.set_yticks([index - 0.5 for index in range(len(variables) + 1)], minor=True)
     ax.grid(which="minor", color="#d7dce2", linewidth=0.6)
     ax.tick_params(which="minor", bottom=False, left=False)
+    if has_seeps:
+        first_seeps = min(y_index[row["variable"]] for row in rows if "seeps_difference" in row)
+        if first_seeps:
+            ax.axhline(first_seeps - 0.5, color="#929ba7", linewidth=1)
     ax.set_title(title, loc="left", x=-0.45, ha="left", weight="bold", fontsize=10, pad=9)
 
     colorbar = fig.colorbar(
@@ -140,17 +152,17 @@ def plot_precomputed_scorecard(
     colorbar.set_ticks([-v for v in reversed(magnitudes)] + [0] + magnitudes)
     colorbar.ax.set_yticklabels([f"{t:g}" for t in colorbar.get_ticks()])
     colorbar.set_label(
-        f"Normalized RMSE difference (%), symlog\n({reference_label} − {comparison_label})", fontsize=8
+        f"Normalized {metric} difference (%), symlog\n({reference_label} − {comparison_label})", fontsize=8
     )
     colorbar.ax.tick_params(labelsize=8)
     ax.legend(
         handles=[
             Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
                    markeredgecolor=SIGNIFICANT_COMPARISON_BETTER, markeredgewidth=1.8,
-                   label=f"{comparison_label} lower RMSE (sig. {confidence_percent:g}%)"),
+                   label=f"{comparison_label} lower {metric} (sig. {confidence_percent:g}%)"),
             Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
                    markeredgecolor=SIGNIFICANT_REFERENCE_BETTER, markeredgewidth=1.8,
-                   label=f"{reference_label} lower RMSE (sig. {confidence_percent:g}%)"),
+                   label=f"{reference_label} lower {metric} (sig. {confidence_percent:g}%)"),
             Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
                    markeredgecolor=NOT_SIGNIFICANT_EDGE, markeredgewidth=0.6,
                    label="Not significant"),
@@ -166,7 +178,8 @@ def plot_precomputed_scorecard(
     )
     fig.text(
         0.01, 0.015,
-        f"Positive values mean {comparison_label} has lower RMSE than {reference_label}.",
+        f"Positive values mean {comparison_label} has a lower {metric} than {reference_label}."
+        if has_seeps else f"Positive values mean {comparison_label} has lower RMSE than {reference_label}.",
         ha="left", va="bottom", fontsize=7,
     )
     fig.savefig(temporary, format="png", dpi=150, bbox_inches="tight")

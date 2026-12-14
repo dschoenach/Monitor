@@ -70,3 +70,40 @@ significant values and among all values; exact zeros are excluded.
 
 The renderer accepts only versioned scorecard exports with
 `schema_version=1`, as written by Monitor's joint-significance exporter.
+
+## Surface precipitation SEEPS
+
+Set `SCORECARD_SEEPS_CLIMATOLOGY` in the experiment environment to the path
+of a VOBS climatology table. SEEPS rows for the selected 1, 3, 6, 12, and
+24 hour precipitation accumulations appear below the existing surface scores.
+Monitor uses the same matched forecasts and observations as the RMSE calculation,
+and includes a pair in SEEPS when its station, accumulation, valid UTC hour,
+and calendar month have a climatology entry. Averages give equal weight to
+stations within each forecast case and to cases at each lead. The plot and
+`seeps_difference` CSV column use the same normalized difference and paired
+confidence interval as the RMSE rows. Positive values mean lower SEEPS in the
+comparison experiment, and the CSV stores the difference as a fraction.
+
+Build the climatology from years outside the verification period. For example,
+on Atos, fetch each year and month from Arcus into a separate directory and
+pool the historical observations for the same calendar month.
+
+```bash
+archive=/scratch/fi4h/monitor-seeps/vobs
+year=2025
+month=10
+aws s3 sync "s3://verif/vobs/$year/$month/" "$archive/$year-$month/" \
+  --endpoint=https://arcus-s3.nsc.liu.se \
+  --exclude '*' --include "vobs$year$month????" --only-show-errors
+
+python3 src/python/build_seeps_climatology.py \
+  --start-year 2020 --end-year 2025 \
+  --output /scratch/fi4h/monitor-seeps/seeps_climatology.txt "$archive"
+```
+
+The builder estimates the dry fraction and the two-thirds quantile of wet
+amounts. It uses a dry threshold of 0.25 mm for 24 hours and 0.1 mm for shorter
+accumulations, requires at least 60 reports per entry, and retains dry fractions
+from 0.10 to 0.85. It puts amounts equal to the wet quantile in the light
+category and skips entries with no heavier observation. The penalty matrix is
+from [Rodwell et al. (2010), equation 15](https://doi.org/10.1002/qj.656).

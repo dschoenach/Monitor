@@ -82,6 +82,8 @@ MODULE types
    INTEGER          :: date,time
    INTEGER, POINTER :: n(:,:,:)
    REAL,    POINTER :: r(:,:,:)
+   INTEGER, ALLOCATABLE :: seeps_n(:,:)
+   REAL, ALLOCATABLE :: seeps_sum(:,:,:)
  END TYPE sign_type
 
  !

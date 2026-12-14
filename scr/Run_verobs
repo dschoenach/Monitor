@@ -44,6 +44,21 @@ if [ -z "$PARARG" ] ; then
  exit 0
 fi
 
+if [[ $DIR == SURF && -n ${SCORECARD_STAGE:-} && -n ${SCORECARD_SEEPS_CLIMATOLOGY:-} ]]; then
+   for parameter in $PARARG; do
+      case "$parameter" in
+         PE1|PE3|PE6|PE|PE12|PD|PE24)
+            if [[ ! -s $SCORECARD_SEEPS_CLIMATOLOGY || ! -r $SCORECARD_SEEPS_CLIMATOLOGY ]]; then
+               echo "Cannot read SEEPS climatology: $SCORECARD_SEEPS_CLIMATOLOGY" >&2
+               exit 1
+            fi
+            SCORECARD_SEEPS_CLIMATOLOGY=$(realpath -- "$SCORECARD_SEEPS_CLIMATOLOGY") || exit 1
+            break
+            ;;
+      esac
+   done
+fi
+
 cd $SCR || exit
 
 
