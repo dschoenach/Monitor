@@ -12,6 +12,8 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import matplotlib.patheffects as patheffects
+import numpy as np
+from matplotlib.colors import SymLogNorm
 from matplotlib.lines import Line2D
 
 SIGNIFICANT_REFERENCE_BETTER = "#ff1a1a"  # red
@@ -63,8 +65,12 @@ def plot_precomputed_scorecard(
     # significant range saturate at the corresponding end of the colormap.
     limit = max(significant_values or all_values, default=0.0)
     limit = max(limit, 1.0e-12)
+    # Symmetric log scale: linear within +-linthresh, logarithmic beyond, so a
+    # single large outlier does not wash out the typical differences. linthresh
+    # is the median |difference| (at most 3 decades below the limit).
+    linthresh = min(max(float(np.median(all_values)), 1.0e-3 * limit), limit)
     cmap = plt.get_cmap("coolwarm_r")  # Positive means the comparison has lower RMSE.
-    norm = plt.Normalize(vmin=-limit, vmax=limit, clip=True)
+    norm = SymLogNorm(linthresh=linthresh, linscale=1.0, vmin=-limit, vmax=limit, clip=True, base=10)
     x_index = {hour: index for index, hour in enumerate(hours)}
     y_index = {name: index for index, name in enumerate(variables)}
     significant_positive = sum(
@@ -80,7 +86,7 @@ def plot_precomputed_scorecard(
     legend_y = -0.065 if upper_air else -0.095
     row_height = 0.22 if upper_air else 0.21
     height = max(3.0, row_height * len(variables) + 1.5)
-    width = max(4.8, 0.24 * len(hours) + 2.5)
+    width = max(4.8, 0.34 * len(hours) + 2.5)
     fig, ax = plt.subplots(figsize=(width, height))
     fig.subplots_adjust(left=0.29, right=0.83, top=0.88, bottom=0.22)
     for row in rows:
@@ -94,23 +100,29 @@ def plot_precomputed_scorecard(
         else:
             edge_color = NOT_SIGNIFICANT_EDGE
         points = ax.scatter(
-            [x], [y], marker="s", s=130 if significant else 90,
+            [x], [y], marker="s", s=115 if significant else 90,
             c=[100.0 * difference],
             cmap=cmap, norm=norm, alpha=1.0 if significant else 0.5,
-            edgecolors=edge_color,
-            linewidths=1.8 if significant else 0.45,
+            edgecolors="none" if significant else edge_color,
+            linewidths=0 if significant else 0.45,
         )
         if significant:
+            # Strokes are centred on the square outline and the fill is drawn
+            # last, so only their outer halves show: white halo, coloured ring,
+            # then a white gap that keeps the ring visible against saturated fills.
             points.set_path_effects([
-                patheffects.Stroke(linewidth=3.0, foreground="white"),
+                patheffects.Stroke(linewidth=6.6, foreground="white"),
+                patheffects.Stroke(linewidth=5.4, foreground=edge_color),
+                patheffects.Stroke(linewidth=1.6, foreground="white"),
                 patheffects.Normal(),
             ])
+            # Pixel snapping shifts the fill but not the strokes; without it the gap is even.
+            points.set_snap(False)
 
     ax.set_xticks(range(len(hours)), [str(hour) for hour in hours])
     ax.set_yticks(range(len(variables)), variables)
     ax.tick_params(axis="both", labelsize=8, pad=3)
     ax.set_xlabel("Forecast lead (hours)", fontsize=9, labelpad=1)
-    ax.set_ylabel("Parameter")
     ax.invert_yaxis()
     ax.set_xlim(-0.6, len(hours) - 0.4)
     ax.set_ylim(len(variables) - 0.5, -0.5)
@@ -118,28 +130,33 @@ def plot_precomputed_scorecard(
     ax.set_yticks([index - 0.5 for index in range(len(variables) + 1)], minor=True)
     ax.grid(which="minor", color="#d7dce2", linewidth=0.6)
     ax.tick_params(which="minor", bottom=False, left=False)
-    ax.set_title(title, loc="left", x=-0.55, ha="left", weight="bold", fontsize=10, pad=9)
+    ax.set_title(title, loc="left", x=-0.45, ha="left", weight="bold", fontsize=10, pad=9)
 
     colorbar = fig.colorbar(
         plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax,
         pad=0.035, fraction=0.045, shrink=0.68, aspect=28,
     )
-    colorbar.set_label("Normalized RMSE difference (%)\n(reference − comparison)", fontsize=8)
+    magnitudes = [v for v in (0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100) if 0.5 * linthresh < v <= limit]
+    colorbar.set_ticks([-v for v in reversed(magnitudes)] + [0] + magnitudes)
+    colorbar.ax.set_yticklabels([f"{t:g}" for t in colorbar.get_ticks()])
+    colorbar.set_label(
+        f"Normalized RMSE difference (%), symlog\n({reference_label} − {comparison_label})", fontsize=8
+    )
     colorbar.ax.tick_params(labelsize=8)
     ax.legend(
         handles=[
             Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
-                   markeredgecolor=SIGNIFICANT_REFERENCE_BETTER, markeredgewidth=1.2,
-                   label=f"Significant at {confidence_percent:g}%: reference lower"),
+                   markeredgecolor=SIGNIFICANT_COMPARISON_BETTER, markeredgewidth=1.8,
+                   label=f"{comparison_label} lower RMSE (sig. {confidence_percent:g}%)"),
             Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
-                   markeredgecolor=SIGNIFICANT_COMPARISON_BETTER, markeredgewidth=1.2,
-                   label=f"Significant at {confidence_percent:g}%: comparison lower"),
+                   markeredgecolor=SIGNIFICANT_REFERENCE_BETTER, markeredgewidth=1.8,
+                   label=f"{reference_label} lower RMSE (sig. {confidence_percent:g}%)"),
             Line2D([], [], marker="s", linestyle="None", markerfacecolor="white",
                    markeredgecolor=NOT_SIGNIFICANT_EDGE, markeredgewidth=0.6,
                    label="Not significant"),
         ],
         loc="upper center", bbox_to_anchor=(0.5, legend_y), ncol=3, frameon=False,
-        fontsize=8, handletextpad=0.5, columnspacing=1.2,
+        fontsize=8, handletextpad=0.4, columnspacing=1.0,
     )
     fig.text(
         0.01, 0.045,
@@ -152,7 +169,7 @@ def plot_precomputed_scorecard(
         f"Positive values mean {comparison_label} has lower RMSE than {reference_label}.",
         ha="left", va="bottom", fontsize=7,
     )
-    fig.savefig(temporary, format="png", dpi=100, bbox_inches="tight")
+    fig.savefig(temporary, format="png", dpi=150, bbox_inches="tight")
     plt.close(fig)
     if not temporary.is_file() or temporary.stat().st_size == 0:
         raise RuntimeError("Plot renderer did not produce a PNG")

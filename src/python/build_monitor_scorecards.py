@@ -8,10 +8,9 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 
-from scorecard_joint_scores_txt import read_export
+from scorecard_joint_scores_txt import read_export, render_export
 
 
 DOMAINS = {
@@ -28,17 +27,20 @@ def _period_label(period: int) -> str:
     return "Whole period" if period == 0 else str(period)
 
 
-def _load_context_files(root: Path, domain: str) -> dict[tuple[int, int, int], Path]:
-    found: dict[tuple[int, int, int], Path] = {}
+def _load_context_files(
+    root: Path, domain: str
+) -> dict[tuple[int, int, int], tuple[Path, dict[str, str], list[dict]]]:
+    found: dict[tuple[int, int, int], tuple[Path, dict[str, str], list[dict]]] = {}
     for path in sorted((root / domain).glob("joint_scores_*.txt")):
-        metadata, _, _ = read_export(path)
+        metadata, rows, _ = read_export(path)
         if metadata.get("domain", "").upper() != domain:
             continue
-        if metadata.get("station_scope") != "0":
-            continue
-        if metadata.get("selection") != "ALL":
-            continue
-        if metadata.get("initial_time_group") != "ALL":
+        expected = {
+            "station_scope": "0",
+            "selection": "ALL",
+            "initial_time_group": "ALL",
+        }
+        if any(metadata.get(key) != value for key, value in expected.items()):
             continue
         try:
             reference = int(metadata["reference_index"])
@@ -48,39 +50,9 @@ def _load_context_files(root: Path, domain: str) -> dict[tuple[int, int, int], P
             raise ValueError(f"{path}: missing or invalid comparison context metadata") from exc
         key = (reference, comparison, period)
         if key in found:
-            raise ValueError(f"duplicate export context {key}: {found[key]} and {path}")
-        found[key] = path
+            raise ValueError(f"duplicate export context {key}: {found[key][0]} and {path}")
+        found[key] = (path, metadata, rows)
     return found
-
-
-def _invoke_renderer(
-    input_file: Path,
-    output_dir: Path,
-    domain: str,
-    reference: str,
-    comparison: str,
-    stem: str,
-    period: int,
-    levels: str,
-) -> Path:
-    renderer = Path(__file__).with_name("scorecard_joint_scores_txt.py")
-    command = [
-        sys.executable, str(renderer), "--input", str(input_file),
-        "--outdir", str(output_dir), "--domain", domain,
-        "--reference-label", reference, "--comparison-label", comparison,
-        "--stem", stem, "--levels", levels,
-        "--selection", "ALL", "--station-scope", "0",
-        "--initial-time-group", "ALL", "--period", str(period),
-    ]
-    result = subprocess.run(command, text=True, capture_output=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"renderer failed for {input_file}:\n{result.stdout}{result.stderr}"
-        )
-    output = output_dir / f"{stem}.png"
-    if not output.is_file() or output.stat().st_size == 0:
-        raise RuntimeError(f"renderer did not create {output}")
-    return output
 
 
 def _write_input_js(
@@ -126,7 +98,8 @@ def _write_input_js(
         "pdir = 'Scorecards/';",
         "ext = 'png';",
         "show_csv_link = true;",
-        "help = 'Values show reference-minus-comparison normalized RMSE in percent; positive means the comparison has lower RMSE. "
+        "help = 'The first experiment is the reference and is compared with each remaining EXP. "
+        "Values show reference-minus-comparison normalized RMSE in percent; positive means the comparison has lower RMSE. "
         "Significant values set the colour scale; larger values saturate at its endpoints. "
         "A black outline marks significance at the configured confidence level. "
         "Footer counts show positive and negative squares, for significant squares and for all squares.';",
@@ -151,9 +124,7 @@ def build(args: argparse.Namespace) -> int:
         raise ValueError("EXP and DISPLAY_EXP must contain the same number of names")
     if len(set(display_names)) != len(display_names):
         raise ValueError("DISPLAY_EXP contains duplicate names; scorecard choices would be ambiguous")
-    reference_index = args.reference_index
-    if not 1 <= reference_index <= len(experiments):
-        raise ValueError("reference index must identify an experiment in EXP")
+    reference_index = 1
     pairs = [
         (index, f"ref{reference_index}_exp{index}",
          f"{display_names[reference_index - 1]} vs {display_names[index - 1]}")
@@ -174,7 +145,7 @@ def build(args: argparse.Namespace) -> int:
         period_set: set[int] = set()
         for index, _pair_key, _label in pairs:
             path_by_period = {
-                period: path for (ref, cmp, period), path in contexts[domain].items()
+                period: export for (ref, cmp, period), export in contexts[domain].items()
                 if ref == reference_index and cmp == index
             }
             if not path_by_period:
@@ -200,17 +171,19 @@ def build(args: argparse.Namespace) -> int:
         domain_name = DOMAINS[domain][0]
         for index, pair_key, label in pairs:
             for period in periods:
-                export = contexts[domain].get((reference_index, index, period))
-                if export is None:
+                loaded_export = contexts[domain].get((reference_index, index, period))
+                if loaded_export is None:
                     raise ValueError(
                         f"missing {domain} export for comparison {pair_key}, period {period}"
                     )
+                export, metadata, rows = loaded_export
                 period_suffix = f"_period{period}" if (len(periods) > 1 or args.period_type > 1) else ""
                 stem = f"scorecard_{domain_name}_ref{reference_index}_exp{index}{period_suffix}"
                 shutil.copy2(export, data_dir / export.name)
-                _invoke_renderer(
-                    export, entry_dir, domain, display_names[reference_index - 1],
-                    display_names[index - 1], stem, period, args.levels,
+                render_export(
+                    export, metadata, rows, entry_dir, domain,
+                    display_names[reference_index - 1], display_names[index - 1],
+                    stem, args.levels,
                 )
 
     comparison_menu = []
@@ -233,7 +206,6 @@ def main() -> int:
     parser.add_argument("--outdir", type=Path, required=True)
     parser.add_argument("--experiments", required=True)
     parser.add_argument("--display-names", default="")
-    parser.add_argument("--reference-index", type=int, default=1)
     parser.add_argument("--surface-parameters", default="")
     parser.add_argument("--upper-air-parameters", default="")
     parser.add_argument("--period-type", type=int, default=1)

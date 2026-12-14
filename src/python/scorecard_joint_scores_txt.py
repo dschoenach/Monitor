@@ -14,9 +14,7 @@ ROW_RE = re.compile(
     rf"^\s*(.*?)\s+([+-]?\d+)\s+([+-]?\d+)\s+({NUMBER})\s+({NUMBER})\s+(\d+)\s*$"
 )
 LEVEL_RE = re.compile(r"\s+(\d+(?:\.\d+)?)hPa$", re.IGNORECASE)
-DUPLICATE_LEVEL_RE = re.compile(
-    r"\s+(\d+(?:\.\d+)?)hPa\s+\1hPa$", re.IGNORECASE
-)
+DATE_RANGE_RE = re.compile(r"^(\d{8})-(\d{8})$")
 
 
 def read_export(path: Path) -> tuple[dict[str, str], list[dict], list[str]]:
@@ -35,15 +33,15 @@ def read_export(path: Path) -> tuple[dict[str, str], list[dict], list[str]]:
                 body = line[1:].strip()
                 if "=" in body:
                     key, value = body.split("=", 1)
-                    metadata[key.strip()] = value.strip()
+                    key, value = key.strip(), value.strip()
+                    if key in metadata and metadata[key] != value:
+                        raise ValueError(f"{path}:{line_no}: conflicting metadata value for {key}")
+                    metadata[key] = value
                 continue
             match = ROW_RE.match(raw)
             if not match:
                 raise ValueError(f"{path}:{line_no}: malformed row (expected six columns)")
             variable = match.group(1).strip()
-            # Compatibility for version-1 exports written before the Fortran
-            # label was fixed: they repeated the pressure level in the label.
-            variable = DUPLICATE_LEVEL_RE.sub(r" \1hPa", variable)
             if not variable:
                 raise ValueError(f"{path}:{line_no}: empty variable label")
             lead_index, lead_hour = int(match.group(2)), int(match.group(3))
@@ -63,11 +61,6 @@ def read_export(path: Path) -> tuple[dict[str, str], list[dict], list[str]]:
             key = (variable, lead_hour)
             value = (lead_index, difference, ci_width, cases)
             if key in seen_keys and seen_keys[key] != value:
-                if "schema_version" not in metadata:
-                    # Legacy headerless files can concatenate several old
-                    # comparison blocks. Preserve the first value for each
-                    # variable/lead; versioned exports must be unambiguous.
-                    continue
                 raise ValueError(
                     f"{path}:{line_no}: conflicting values for {variable!r} at lead {lead_hour}"
                 )
@@ -85,9 +78,20 @@ def read_export(path: Path) -> tuple[dict[str, str], list[dict], list[str]]:
                 "significant": abs(difference) > ci_width,
             })
     schema_version = metadata.get("schema_version")
-    if schema_version is not None and schema_version != "1":
+    if schema_version is None:
+        raise ValueError(f"{path}: missing required schema_version=1 metadata")
+    if schema_version != "1":
         raise ValueError(f"{path}: unsupported schema_version={schema_version}")
     return metadata, rows, order
+
+
+def _format_period(text: str) -> str:
+    """Show a YYYYMMDD-YYYYMMDD data period as ISO dates; keep other labels."""
+    match = DATE_RANGE_RE.match(text)
+    if not match:
+        return text
+    first, last = match.groups()
+    return f"{first[:4]}-{first[4:6]}-{first[6:]} – {last[:4]}-{last[4:6]}-{last[6:]}"
 
 
 def select_domain(
@@ -124,8 +128,10 @@ def select_domain(
     return selected, order
 
 
-def render_file(
+def render_export(
     input_path: Path,
+    metadata: dict[str, str],
+    rows: list[dict],
     outdir: Path,
     domain: str,
     reference_label: str,
@@ -144,7 +150,6 @@ def render_file(
                 "src/python/requirements-scorecards.txt"
             ) from exc
 
-    metadata, rows, _ = read_export(input_path)
     recorded_domain = metadata.get("domain")
     if recorded_domain and recorded_domain.upper() != domain:
         raise ValueError(f"export domain is {recorded_domain}, requested {domain}")
@@ -156,6 +161,9 @@ def render_file(
         raise ValueError("confidence_percent must be between 0 and 100")
     title_domain = "Surface" if domain == "SURF" else "Upper-Air"
     title = f"{title_domain}: {reference_label} vs {comparison_label}"
+    period_text = metadata.get("period_text", "")
+    if period_text:
+        title = f"{title}\n{_format_period(period_text)}"
     csv_path = _write_scorecard_outputs(selected, str(outdir), stem)
     png_path = plot_precomputed_scorecard(
         selected, variable_order, str(outdir), stem, title,
@@ -181,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--period")
     args = parser.parse_args(argv)
     try:
-        metadata, _, _ = read_export(args.input)
+        metadata, rows, _ = read_export(args.input)
         expected = {
             "selection": args.selection,
             "station_scope": args.station_scope,
@@ -190,13 +198,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.period is not None:
             expected["period"] = args.period
         for key, value in expected.items():
-            if key in metadata and metadata[key] != value:
-                raise ValueError(f"expected {key}={value}, export has {metadata[key]}")
+            if metadata.get(key) != value:
+                raise ValueError(f"expected {key}={value}, export has {metadata.get(key)}")
         if metadata.get("domain", args.domain).upper() != args.domain:
             raise ValueError(f"export domain is {metadata.get('domain')}, requested {args.domain}")
-        metadata, output = render_file(
-            args.input, args.outdir, args.domain, args.reference_label,
-            args.comparison_label, args.stem, args.levels,
+        metadata, output = render_export(
+            args.input, metadata, rows, args.outdir, args.domain,
+            args.reference_label, args.comparison_label, args.stem, args.levels,
         )
         print(output)
         return 0

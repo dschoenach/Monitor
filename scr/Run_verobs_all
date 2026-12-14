@@ -94,16 +94,12 @@ if [[ $SCORECARDS_ENABLED -eq 1 ]]; then
      --outdir "$SCORECARD_STAGE/entry" \
      --experiments "$EXP" \
      --display-names "${DISPLAY_EXP:-$EXP}" \
-     --reference-index "${CONTROL_EXP_NR:-1}" \
      --surface-parameters "${SURFPAR:-}" \
      --upper-air-parameters "${TEMPPAR:-}" \
      --levels "${SCORECARD_LEVELS:-300,500,700,850}" \
      --period-type "${PERIOD_TYPE:-1}" || exit 1
 
    if [ -f "$SCORECARD_STAGE/entry/input.js" ]; then
-      if [ -d "$WEBGRAF_BASE/$PROJECT/Scorecards" ]; then
-         $WEBCALL -e Scorecards -r || exit 1
-      fi
       $WEBCALL -e Scorecards -fm "$SCORECARD_STAGE/entry/" || exit 1
    fi
 fi

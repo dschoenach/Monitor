@@ -248,6 +248,7 @@ SUBROUTINE write_scorecard_rows(comparison,jpar)
  CHARACTER(LEN=30) :: period_text,station_text,ref_text,cmp_text
  CHARACTER(LEN=100) :: raw_label
  CHARACTER(LEN=20) :: level_suffix
+ CHARACTER(LEN=40) :: dates_text
 
  safe_tag = safe_component(TRIM(tag))
  IF (TRIM(tag) == '#') safe_tag='ALL'
@@ -302,6 +303,24 @@ SUBROUTINE write_scorecard_rows(comparison,jpar)
     ENDIF
     WRITE(scoreunit,'(A,A)') '#initial_time_group=',TRIM(safe_ini)
     WRITE(scoreunit,'(A,F6.2)') '#confidence_percent=',confint
+    ! Same period text as #HEADING_3 of the default plots (dates from the data).
+    dates_text=''
+    IF (yymm == 0) THEN
+    ELSEIF (yymm < 13) THEN
+       SELECT CASE(period_freq)
+       CASE(1)
+          dates_text=seasonal_name2(yymm)
+       CASE(3)
+          dates_text=seasonal_name1(yymm)
+       END SELECT
+    ELSEIF (yymm < 9999 .OR. (period_type == 2 .AND. period_freq == 1)) THEN
+       WRITE(dates_text,'(I0)') yymm
+    ELSEIF (yymm < 999999) THEN
+       WRITE(dates_text,'(I0,A1,I0)') yymm,'-',monincr(yymm,period_freq-1)
+    ELSE
+       WRITE(dates_text,'(I0,A1,I0)') yymm,'-',yymm2
+    ENDIF
+    WRITE(scoreunit,'(A,A)') '#period_text=',TRIM(ADJUSTL(dates_text))
     WRITE(scoreunit,'(A)') '#difference=reference RMSE - comparison RMSE after Monitor normalization'
     WRITE(scoreunit,'(A)') '#columns=variable lead_index lead_hour rmse_difference ci_half_width paired_cases'
  ENDIF
